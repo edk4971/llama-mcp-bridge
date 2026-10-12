@@ -12,6 +12,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// EnableStderr controls whether logStderr writes to os.Stderr.
+// Set to false to silence stderr logging.
+var EnableStderr = true
+
+func logStderr(msg string) {
+	if EnableStderr {
+		fmt.Fprintln(os.Stderr, msg)
+	}
+}
+
 type authRoundTripper struct {
 	base http.RoundTripper
 	token string
@@ -141,6 +151,7 @@ func main() {
 				toolsOut = append(toolsOut, map[string]interface{}{
 					"name":        name,
 					"description": t.Description,
+					"inputSchema": t.InputSchema,
 				})
 			}
 			resp := map[string]interface{}{

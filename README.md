@@ -2,7 +2,7 @@
 
 A lightweight Go bridge that connects `llama.cpp` and other stdio-only MCP clients to remote MCP servers via SSE or Streamable HTTP. Rewritten to use the official [modelcontextprotocol/go-sdk](https://github.com/modelcontextprotocol/go-sdk) v1.8.0 for full spec compliance.
 
-> **Stdio interface**: The bridge presents a JSON-RPC stdio interface to the calling client. Compile with `-tags nostderr` to disable stderr logging if the client treats stderr as an error channel.
+> **Stdio interface**: The bridge presents a JSON-RPC stdio interface to the calling client. Stderr logging can be silenced by setting `EnableStderr = false` in `main.go`.
 
 ## Features
 
@@ -19,10 +19,7 @@ docker run --rm -v "${PWD}:/app" -w /app golang:1.22-alpine \
   sh -c 'go mod download && go build -ldflags="-w -s" -o mcp-bridge .'
 ```
 
-To disable stderr logging:
-```bash
-go build -ldflags="-w -s" -tags nostderr -o mcp-bridge .
-```
+Stderr logging is controlled by the `EnableStderr` boolean at the top of `main.go`. Set it to `false` to silence stderr output.
 
 ## Usage
 
@@ -64,7 +61,7 @@ Mount the binary into the llama.cpp container and pass `--mcp-servers-config`.
 
 - Built with `github.com/modelcontextprotocol/go-sdk v1.8.0`
 - Bearer token is injected via custom HTTP roundtripper
-- `-tags nostderr` disables stderr logging for clients that treat stderr as error
+- Stderr logging is controlled by `EnableStderr` boolean in `main.go`; set to `false` to silence stderr
 
 ## Limitations
 
