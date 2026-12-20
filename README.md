@@ -7,7 +7,7 @@ A lightweight Go bridge that connects `llama.cpp` and other stdio-only MCP clien
 ## Features
 
 - **Protocol Agnostic:** Supports legacy MCP SSE and modern Streamable HTTP. Transport is selected via `MCP_TRANSPORT`.
-- **Automatic Namespacing:** Prefixes tool names `prefix_<name>` to prevent collisions. If a tool name already starts with `prefix_`, it is left unchanged to avoid double-prefixing.
+- **No Namespacing Required:** The bridge no longer prefixes tool names — `llama.cpp` already namespaces tools by server config (`<serverName>_<name>`), and the prefix argument is accepted but ignored for legacy configs. `tools/call` resolves incoming names through the cached tool map, tolerating the extra client-side prefix.
 - **Secure Authentication:** Bearer token via `MCP_BEARER_TOKEN` injected via HTTP client transport.
 - **Zero Runtime Dependencies:** Single static binary, no external runtime required.
 - **Spec Compliant:** Uses official go-sdk for transport, session management, protocol version negotiation, and per-request headers.
@@ -24,15 +24,17 @@ Stderr logging is controlled by the `EnableStderr` boolean at the top of `main.g
 ## Usage
 
 ```bash
-mcp-bridge <prefix> <url> [log]
+mcp-bridge <url> [log]
 ```
+
+Legacy form `mcp-bridge <prefix> <url> [log]` is still accepted (the prefix is ignored) so existing mcp.json configs keep working — you will see a one-time stderr notice that the prefix is ignored.
 
 Environment variables:
 - `MCP_TRANSPORT` = `sse` | `streamable` | `http`  (default `sse`)
 - `MCP_BEARER_TOKEN` = Bearer token for auth
-- `LOGFILE` = path for stdio logging when third arg is `log`  (default `/config/mcp-bridge.log`)
+- `LOGFILE` = path for stdio logging when second (or third, legacy) arg is `log`  (default `/config/mcp-bridge.log`)
 
-Optional third argument `log` enables stdio logging of inbound/outbound JSON-RPC to `LOGFILE`.
+Optional `log` argument enables stdio logging of inbound/outbound JSON-RPC to `LOGFILE`.
 
 ### llama.cpp example
 
@@ -42,20 +44,20 @@ Optional third argument `log` enables stdio logging of inbound/outbound JSON-RPC
   "mcpServers": {
     "wikipedia": {
       "command": "/app/mcp-bridge",
-      "args": ["wikipedia", "https://example.com/sse"],
+      "args": ["https://example.com/sse"],
       "env": { "MCP_TRANSPORT": "sse" }
     }
   }
 }
 ```
 
-Mount the binary into the llama.cpp container and pass `--mcp-servers-config`.
+Mount the binary into the llama.cpp container and pass `--mcp-servers-config`. Entries built before the prefix-removal change keep working as-is (the prefix arg is ignored with a stderr notice).
 
 ## Architecture
 
 - Local side: reads JSON-RPC from stdin, writes to stdout, handles `initialize` reply locally
 - Remote side: `mcp.Client` with `SSEClientTransport` or `StreamableClientTransport`
-- Tools are listed via SDK, names are prefixed unless already prefixed, calls are forwarded with prefix stripped
+- Tools are listed via SDK with their remote names unchanged; `tools/call` resolves the incoming name through a cached map (exact match, then longest-known-suffix) and forwards it to the remote
 
 ## Notes
 

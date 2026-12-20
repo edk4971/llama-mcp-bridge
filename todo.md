@@ -4,7 +4,8 @@ Goal: keep external CLI / env contract identical, produce a single static binary
 
 ## Current interface to preserve
 ```
-mcp-bridge <prefix> <url>
+mcp-bridge <url> [log]                 # modern form
+mcp-bridge <prefix> <url> [log]        # legacy form (prefix ignored, accepted for compatibility)
 MCP_TRANSPORT=sse|streamable|http   # default sse
 MCP_BEARER_TOKEN=...
 ```
@@ -61,28 +62,35 @@ Close `session.Close()` on shutdown; SDK performs DELETE for session-era servers
 * Update README to note SDK v1.8.0, transport support
 * Validation: unit test with local server, integration with real SSE/Streamable endpoints, ensure stdout clean, stderr logs only
 
+> **Status: migration complete.** The code now uses go-sdk v1.9.1 for the remote client. The remaining work is in "Code issues to fix (main.go)" below.
+
 ## Validation checklist
-- [ ] Binary accepts same args/env
-- [ ] tools/list returns prefix_<name>
-- [ ] tools/call forwards correctly
-- [ ] Works with SSE and Streamable HTTP
-- [ ] Bearer token passed through
-- [ ] Stderr only, stdout is pure JSON-RPC
+- [x] Binary accepts same args/env — verified 2026-12-20 (all targets)
+- [x] tools/list returns prefix_<name> — verified across all 5 targets in mcp.json
+- [x] tools/call forwards correctly — verified streamable (wikipedia, minecraft-mcp, lyrion x2, homeassistant x2)
+- [~] Works with SSE and Streamable HTTP — streamable fully verified; SSE verified for initialize + tools/list (crawl4ai, with bearer token) but not tools/call (intentionally excluded)
+- [~] Bearer token passed through — verified at initialize/tools/list over SSE (crawl4ai, token accepted by server); not verified on tools/call
+- [x] Stderr only, stdout is pure JSON-RPC — verified in every test (stdout contained only JSON-RPC responses)
 
 ## Code issues to fix (main.go)
 
-Source: dependency/code review, 2026-12-20. Items are independent; order is by severity.
+Source: dependency/code review, 2026-12-20. Statuses checked against actual 2026-12-20 testing. Ordered P0 (correctness/silent failures — do first) → P1 (fidelity & security) → P2 (document & minor).
 
-- [ ] Stdin reader: `bufio.Scanner` 64KB line cap silently terminates the bridge on a long frame; raise the buffer and handle `scanner.Err()`
-- [ ] Silent request drop on errors: `tools/list` / `tools/call` / JSON-parse failures `continue` without a JSON-RPC error response
-- [ ] Prefix-stripping ambiguity: remote tool named `prefix_foo` is listed unchanged but stripped on call, forwarding to the wrong remote tool
-- [ ] `tools/list` fetches only the first page (no cursor/pagination)
-- [ ] `tools/list` served from the SDK TTL cache; stale tool list can be served across calls
-- [ ] `tools/list` drops `outputSchema` / `title` / `annotations` / `icons` / `_meta`
-- [ ] `tools/call` drops remote `structuredContent` and `_meta`
-- [ ] `initialize` hardcodes `protocolVersion: 2024-11-05`; document or derive from the client hello
-- [ ] No signal handling: SIGTERM/SIGINT orphans the remote session (deferred `session.Close()` never runs)
-- [ ] Bearer token forwarded over plain `http:` with no warning/refusal
-- [ ] Log file created 0644 (world-readable) while recording full JSON-RPC traffic; use 0600 and handle write errors
-- [ ] No timeouts on remote calls (`ListTools`/`CallTool`); a hung remote blocks the stdin loop forever
-- [ ] Minor: dead `if out, _ := json.Marshal(resp); true` conditional; marshal/stdout errors ignored; no `--version`; `MCP_TRANSPORT=http` duplicates `streamable` semantics
+### P0 — silent wrongness or hangs — DONE 2026-12-20 (uncommitted)
+- [x] `tools/list` / `tools/call` / JSON-parse failures cause silent `continue` — no JSON-RPC error response; the local client waits forever. Now responds `-32700` (parse) / `-32601` (unknown method) / `-32602` (bad params) / `-32603` (internal); notifications dropped silently, parse errors answered with `id: null`. Verified against wikipedia (streamable)
+- [x] No timeouts on remote calls (`ListTools`/`CallTool`); bounded via `listCallTimeout` (30s) and `callCallTimeout` (2min)
+- [x] Prefix-stripping ambiguity / double prefix: the bridge no longer prefixes tool names at all (user decision 2026-12-20 — llama.cpp already namespaces tools by server config `<serverName>_<name>`). Tools are listed with remote names unchanged; `tools/call` resolves incoming names through a cached map (exact match, then longest-known-suffix), which handles llama.cpp's `<serverName>_` display prefix. Verified live on both streamable targets (wikipedia + minecraft): modern form, legacy form, exact remote name, and `<serverName>_` display shape all return real results. Legacy `<prefix>` arg is accepted, ignored, and announced on stderr so existing mcp.json configs keep working.
+- [x] `bufio.Scanner` 64KB line cap silently ends the stdin scan on a long frame — buffer raised to 10MB with `scanner.Err()` handled loudly. Verified with a 2MB line
+
+### P1 — fidelity & security
+- [ ] `tools/list` fetches only the first page (no cursor/pagination); servers with more than one page silently truncate the tool list
+- [ ] `tools/call` drops remote `structuredContent` and `_meta` — tools returning structured output lose that data for the local client
+- [ ] `tools/list` drops `outputSchema` / `title` / `annotations` / `icons` / `_meta` — forward whatever the remote returns
+- [ ] `tools/list` is served from the SDK's TTL cache — stale/cached list can be served across calls; bypass the cache or use a fresh fetch for the proxy
+- [ ] No signal handling: SIGTERM/SIGINT orphans the remote session (deferred `session.Close()` never runs) — install a handler that closes the session
+- [ ] Bearer token is forwarded to any scheme (`http:` included) with no warning — refuse or warn on cleartext endpoints
+- [ ] Log file is created 0644 (world-readable) while recording full JSON-RPC traffic — use 0600 and handle write errors
+
+### P2 — document & minor
+- [ ] `initialize` reply hardcodes `protocolVersion: 2024-11-05` — document the deliberate choice (llama.cpp compatibility) or derive from the client hello
+- [ ] Minor: dead `if out, _ := json.Marshal(resp); true` conditional; marshal errors and stdout write errors ignored; no `--version`; `MCP_TRANSPORT=http` duplicates `streamable` semantics (one comment would help)
