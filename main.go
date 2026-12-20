@@ -147,7 +147,9 @@ func main() {
 		if logPath == "" {
 			logPath = "/config/mcp-bridge.log"
 		}
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		// 0600: the log records full JSON-RPC traffic, so it must not be
+		// world-readable.
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 		if err == nil {
 			logFile = f
 		} else {
@@ -156,7 +158,11 @@ func main() {
 		}
 	}
 	if logEnabled {
-		defer logFile.Close()
+		defer func() {
+			if err := logFile.Close(); err != nil {
+				logStderr(fmt.Sprintf("[mcp-bridge] log file close failed: %v", err))
+			}
+		}()
 		log = func(s string) {
 			if _, err := logFile.WriteString(s + "\n"); err != nil {
 				logStderr(fmt.Sprintf("[mcp-bridge] log write failed: %v", err))
@@ -177,6 +183,12 @@ func main() {
 		transportType = "sse"
 	}
 	token := os.Getenv("MCP_BEARER_TOKEN")
+	if token != "" && strings.HasPrefix(urlStr, "http://") {
+		// The token would be sent unencrypted. Warn loudly but don't block:
+		// plain-HTTP endpoints (e.g. a LAN MCP server) are a legitimate setup
+		// the operator may accept.
+		logStderr("[mcp-bridge] warning: MCP_BEARER_TOKEN is set and the endpoint uses plain http://; the token will be sent unencrypted")
+	}
 
 	ctx := context.Background()
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-bridge", Version: "1.0"}, nil)

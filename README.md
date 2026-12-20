@@ -8,7 +8,7 @@ A lightweight Go bridge that connects `llama.cpp` and other stdio-only MCP clien
 
 - **Protocol Agnostic:** Supports legacy MCP SSE and modern Streamable HTTP. Transport is selected via `MCP_TRANSPORT`.
 - **No Namespacing Required:** The bridge no longer prefixes tool names — `llama.cpp` already namespaces tools by server config (`<serverName>_<name>`), and the prefix argument is accepted but ignored for legacy configs. `tools/call` resolves incoming names through the cached tool map, tolerating the extra client-side prefix.
-- **Secure Authentication:** Bearer token via `MCP_BEARER_TOKEN` injected via HTTP client transport.
+- **Secure Authentication:** Bearer token via `MCP_BEARER_TOKEN` injected via HTTP client transport. The bridge warns on stderr if a token is set against a plain-`http://` endpoint (the token would be sent unencrypted) — prefer `https://`.
 - **Zero Runtime Dependencies:** Single static binary, no external runtime required.
 - **Spec Compliant:** Uses official go-sdk for transport, session management, protocol version negotiation, and per-request headers.
 

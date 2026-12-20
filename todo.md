@@ -88,8 +88,8 @@ Source: dependency/code review, 2026-12-20. Statuses checked against actual 2026
 - [ ] `tools/list` drops `outputSchema` / `title` / `annotations` / `icons` / `_meta` — forward whatever the remote returns
 - [ ] `tools/list` is served from the SDK's TTL cache — stale/cached list can be served across calls; bypass the cache or use a fresh fetch for the proxy
 - [ ] No signal handling: SIGTERM/SIGINT orphans the remote session (deferred `session.Close()` never runs) — install a handler that closes the session
-- [ ] Bearer token is forwarded to any scheme (`http:` included) with no warning — refuse or warn on cleartext endpoints
-- [ ] Log file is created 0644 (world-readable) while recording full JSON-RPC traffic — use 0600 and handle write errors
+- [x] Bearer token is forwarded to any scheme (`http:` included) with no warning — now warns on stderr when a token is set against a plain-`http://` endpoint (does not block; LAN plain-HTTP is a legitimate setup). Verified live (http triggers the warning, https stays quiet).
+- [x] Log file is created 0644 (world-readable) while recording full JSON-RPC traffic — now 0600, and write errors are reported to stderr on each failure (write and close). Verified live: `/tmp/log_perms.log` comes out `-rw-------`.
 
 ### P2 — document & minor
 - [ ] `initialize` reply hardcodes `protocolVersion: 2024-11-05` — document the deliberate choice (llama.cpp compatibility) or derive from the client hello
