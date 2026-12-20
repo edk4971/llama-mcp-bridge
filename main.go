@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -203,6 +205,8 @@ func main() {
 	switch transportType {
 	case "sse":
 		transport = &mcp.SSEClientTransport{Endpoint: urlStr, HTTPClient: httpClient}
+	// "http" is accepted as an alias for "streamable" — same code path,
+	// kept for compatibility with older configs.
 	case "streamable", "http":
 		transport = &mcp.StreamableClientTransport{Endpoint: urlStr, DisableStandaloneSSE: true, HTTPClient: httpClient}
 	default:
@@ -256,9 +260,47 @@ func main() {
 	// exiting.
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
 
-	for scanner.Scan() {
-		line := scanner.Bytes()
+	// Scan stdin on a separate goroutine so the main loop can return
+	// immediately on SIGINT/SIGTERM. On a signal, main returns, the
+	// deferred session.Close() runs (tearing down the remote session) and
+	// the process exits 0. The handler is unregistered on the first signal,
+	// so a second one force-quits.
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	type scanResult struct {
+		line []byte
+		eof  bool
+		err  error
+	}
+	lineCh := make(chan scanResult, 1)
+	go func() {
+		for scanner.Scan() {
+			lineCh <- scanResult{line: scanner.Bytes()}
+		}
+		lineCh <- scanResult{eof: true, err: scanner.Err()}
+	}()
+
+	for {
+		var line []byte
+		select {
+		case <-sigCh:
+			signal.Stop(sigCh)
+			return
+		case res := <-lineCh:
+			if res.eof {
+				if res.err != nil {
+					logStderr(fmt.Sprintf("[mcp-bridge] stdin error: %v", res.err))
+					os.Exit(1)
+				}
+				return
+			}
+			line = res.line
+		}
+
 		log("IN:" + string(line))
+
 		if len(line) == 0 {
 			continue
 		}
@@ -291,6 +333,10 @@ func main() {
 				"jsonrpc": "2.0",
 				"id":      id,
 				"result": map[string]interface{}{
+					// Deliberate: always reply 2024-11-05, the version the local
+					// client (llama.cpp) requests. The bridge does not negotiate
+					// protocol versions on the local stdio side; the remote session
+					// negotiates its own version independently.
 					"protocolVersion": "2024-11-05",
 					"capabilities": map[string]interface{}{
 						"tools": map[string]interface{}{"listChanged": false},
@@ -307,22 +353,39 @@ func main() {
 				continue
 			}
 			listCtx, cancel := context.WithTimeout(ctx, listCallTimeout)
-			tools, err := session.ListTools(listCtx, nil)
+			// Use the SDK's paginating iterator — session.ListTools(ctx, nil)
+			// fetches only the first page, silently truncating the list on
+			// servers with more than one page.
+			//
+			// Note: when the remote negotiates protocol >= 2026-07-28 the SDK
+			// may serve list results from an in-process TTL cache (SEP-2549).
+			// No public bypass exists, so a repeated tools/list may be served
+			// from cache within the advertised TTL. Acceptable here — none of
+			// the known targets negotiate that version.
+			var tools []*mcp.Tool
+			listErr := error(nil)
+			for t, err := range session.Tools(listCtx, nil) {
+				if err != nil {
+					listErr = err
+					break
+				}
+				if t != nil {
+					tools = append(tools, t)
+				}
+			}
 			cancel()
-			if err != nil {
-				code, msg := jsonrpcErrorCode(err, jsonrpc.CodeInternalError)
+			if listErr != nil {
+				code, msg := jsonrpcErrorCode(listErr, jsonrpc.CodeInternalError)
 				respondError(id, code, fmt.Sprintf("tools/list failed: %s", msg))
 				continue
 			}
-			remoteNames := make([]string, 0, len(tools.Tools))
-			toolsOut := make([]map[string]interface{}, 0, len(tools.Tools))
-			for _, t := range tools.Tools {
+			remoteNames := make([]string, 0, len(tools))
+			// Marshal the remote Tool structs verbatim so outputSchema,
+			// title, annotations, icons and _meta survive the trip.
+			toolsOut := make([]interface{}, 0, len(tools))
+			for _, t := range tools {
 				remoteNames = append(remoteNames, t.Name)
-				toolsOut = append(toolsOut, map[string]interface{}{
-					"name":        t.Name,
-					"description": t.Description,
-					"inputSchema": t.InputSchema,
-				})
+				toolsOut = append(toolsOut, t)
 			}
 			mapping.rebuild(remoteNames)
 
@@ -362,13 +425,22 @@ func main() {
 				respondError(id, code, msg)
 				continue
 			}
+			result := map[string]interface{}{
+				"content": res.Content,
+				"isError": res.IsError,
+			}
+			// Forward the remote's structured output and metadata — tools
+			// returning them would otherwise lose data for the local client.
+			if res.StructuredContent != nil {
+				result["structuredContent"] = res.StructuredContent
+			}
+			if len(res.Meta) > 0 {
+				result["_meta"] = res.Meta
+			}
 			resp := map[string]interface{}{
 				"jsonrpc": "2.0",
 				"id":      id,
-				"result": map[string]interface{}{
-					"content": res.Content,
-					"isError": res.IsError,
-				},
+				"result":  result,
 			}
 			respond(resp)
 		default:
@@ -378,10 +450,5 @@ func main() {
 				respondError(id, jsonrpc.CodeMethodNotFound, "method not found")
 			}
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		logStderr(fmt.Sprintf("[mcp-bridge] stdin error: %v", err))
-		os.Exit(1)
 	}
 }

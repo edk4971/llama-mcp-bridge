@@ -83,14 +83,16 @@ Source: dependency/code review, 2026-12-20. Statuses checked against actual 2026
 - [x] `bufio.Scanner` 64KB line cap silently ends the stdin scan on a long frame — buffer raised to 10MB with `scanner.Err()` handled loudly. Verified with a 2MB line
 
 ### P1 — fidelity & security
-- [ ] `tools/list` fetches only the first page (no cursor/pagination); servers with more than one page silently truncate the tool list
-- [ ] `tools/call` drops remote `structuredContent` and `_meta` — tools returning structured output lose that data for the local client
-- [ ] `tools/list` drops `outputSchema` / `title` / `annotations` / `icons` / `_meta` — forward whatever the remote returns
-- [ ] `tools/list` is served from the SDK's TTL cache — stale/cached list can be served across calls; bypass the cache or use a fresh fetch for the proxy
-- [ ] No signal handling: SIGTERM/SIGINT orphans the remote session (deferred `session.Close()` never runs) — install a handler that closes the session
+- [x] `tools/list` fetches only the first page (no cursor/pagination); servers with more than one page silently truncate the tool list — now uses the SDK's paginating `session.Tools(ctx, nil)` iterator, which follows cursors across pages. Verified against the streamable targets (wikipedia + minecraft).
+- [x] `tools/call` drops remote `structuredContent` and `_meta` — tools returning structured output lose that data for the local client — now forwards both (`result.structuredContent` and `result._meta`). Verified live on both targets (minecraft returns `structuredContent: {"result": "[]"}` and `_meta.io.modelcontextprotocol/serverInfo`).
+- [x] `tools/list` drops `outputSchema` / `title` / `annotations` / `icons` / `_meta` — now marshals the remote `*mcp.Tool` structs verbatim, so every field the remote advertises survives the trip. Verified: tools/list returns `['description', 'inputSchema', 'name', 'outputSchema']` on both targets.
+- [x] `tools/list` is served from the SDK's TTL cache — stale/cached list can be served across calls — documented in code. There is no public API to bypass the SDK's in-process cache (SEP-2549), and the cache only engages when the remote negotiates protocol ≥ 2026-07-28, which none of the known targets do (they negotiate 2024-11-05-era versions). The note is in the `tools/list` case so the limitation is visible.
+- [x] No signal handling: SIGTERM/SIGINT orphans the remote session (deferred `session.Close()` never runs) — stdin is now scanned on a goroutine and the main loop selects on a signal channel; on SIGINT/SIGTERM the loop returns immediately and deferred `session.Close()` runs (tearing down the remote session). The handler is unregistered on the first signal so a second one force-quits. Verified live: SIGTERM and SIGINT each exit rc=0, and stdin EOF also exits rc=0.
 - [x] Bearer token is forwarded to any scheme (`http:` included) with no warning — now warns on stderr when a token is set against a plain-`http://` endpoint (does not block; LAN plain-HTTP is a legitimate setup). Verified live (http triggers the warning, https stays quiet).
 - [x] Log file is created 0644 (world-readable) while recording full JSON-RPC traffic — now 0600, and write errors are reported to stderr on each failure (write and close). Verified live: `/tmp/log_perms.log` comes out `-rw-------`.
 
 ### P2 — document & minor
-- [ ] `initialize` reply hardcodes `protocolVersion: 2024-11-05` — document the deliberate choice (llama.cpp compatibility) or derive from the client hello
-- [ ] Minor: dead `if out, _ := json.Marshal(resp); true` conditional; marshal errors and stdout write errors ignored; no `--version`; `MCP_TRANSPORT=http` duplicates `streamable` semantics (one comment would help)
+- [x] `initialize` reply hardcodes `protocolVersion: 2024-11-05` — documented in the reply's code comment (llama.cpp compatibility; the bridge does not negotiate protocol versions on the local stdio side). Deliberately not derived from the client hello.
+- [x] `MCP_TRANSPORT=http` duplicates `streamable` semantics — now has a comment explaining it's the same code path, kept for compatibility with older configs.
+- [ ] No `--version` — skipped (not needed by the CLI contract; can be added later if requested)
+- [x] Dead `if out, _ := json.Marshal(resp); true` conditional; marshal errors and stdout write errors ignored — already fixed in P0 (marshal and stdout write errors are logged to stderr).
