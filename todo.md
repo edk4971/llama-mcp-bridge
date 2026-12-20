@@ -68,3 +68,21 @@ Close `session.Close()` on shutdown; SDK performs DELETE for session-era servers
 - [ ] Works with SSE and Streamable HTTP
 - [ ] Bearer token passed through
 - [ ] Stderr only, stdout is pure JSON-RPC
+
+## Code issues to fix (main.go)
+
+Source: dependency/code review, 2026-12-20. Items are independent; order is by severity.
+
+- [ ] Stdin reader: `bufio.Scanner` 64KB line cap silently terminates the bridge on a long frame; raise the buffer and handle `scanner.Err()`
+- [ ] Silent request drop on errors: `tools/list` / `tools/call` / JSON-parse failures `continue` without a JSON-RPC error response
+- [ ] Prefix-stripping ambiguity: remote tool named `prefix_foo` is listed unchanged but stripped on call, forwarding to the wrong remote tool
+- [ ] `tools/list` fetches only the first page (no cursor/pagination)
+- [ ] `tools/list` served from the SDK TTL cache; stale tool list can be served across calls
+- [ ] `tools/list` drops `outputSchema` / `title` / `annotations` / `icons` / `_meta`
+- [ ] `tools/call` drops remote `structuredContent` and `_meta`
+- [ ] `initialize` hardcodes `protocolVersion: 2024-11-05`; document or derive from the client hello
+- [ ] No signal handling: SIGTERM/SIGINT orphans the remote session (deferred `session.Close()` never runs)
+- [ ] Bearer token forwarded over plain `http:` with no warning/refusal
+- [ ] Log file created 0644 (world-readable) while recording full JSON-RPC traffic; use 0600 and handle write errors
+- [ ] No timeouts on remote calls (`ListTools`/`CallTool`); a hung remote blocks the stdin loop forever
+- [ ] Minor: dead `if out, _ := json.Marshal(resp); true` conditional; marshal/stdout errors ignored; no `--version`; `MCP_TRANSPORT=http` duplicates `streamable` semantics
